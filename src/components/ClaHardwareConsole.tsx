@@ -97,12 +97,47 @@ export function ClaHardwareConsole({
     });
 
     let ws: WebSocket | null = null;
+    let sse: EventSource | null = null;
+    let sseFallbackTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const startRemoteRelay = () => {
+      if (sse || typeof EventSource === "undefined") return;
+      try {
+        sse = new EventSource("/api/studio/audio-relay");
+        sse.onmessage = (ev) => {
+          try {
+            const msg = JSON.parse(ev.data);
+            if (msg.type === "AUDIO" && typeof msg.pcm16 === "string") {
+              const bin = atob(msg.pcm16);
+              const bytes = new Uint8Array(bin.length);
+              for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+              const int16 = new Int16Array(bytes.buffer);
+              const float32 = new Float32Array(int16.length);
+              for (let i = 0; i < int16.length; i++) {
+                float32[i] = int16[i] / 32768;
+              }
+              realtimeAudioMeter.feedPcmChunk(float32);
+            }
+          } catch (_) {}
+        };
+      } catch (_) {}
+    };
+
     try {
       ws = new WebSocket("ws://127.0.0.1:4040/ws");
       ws.binaryType = "arraybuffer";
       wsRef.current = ws;
 
+      // If local StudioBridge WS doesn't connect within 1.2s (remote client), connect to HTTPS SSE relay
+      sseFallbackTimer = setTimeout(() => {
+        if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) {
+          startRemoteRelay();
+        }
+      }, 1200);
+
       ws.onopen = () => {
+        if (sseFallbackTimer) { clearTimeout(sseFallbackTimer); sseFallbackTimer = null; }
+        if (sse) { sse.close(); sse = null; }
         try { ws?.send(JSON.stringify({ type: "SUBSCRIBE_AUDIO" })); } catch (_) {}
       };
 
@@ -128,14 +163,17 @@ export function ClaHardwareConsole({
       ws.onclose = () => {
         setRawStreamL(0);
         setRawStreamR(0);
+        startRemoteRelay();
       };
       ws.onerror = () => {
         setRawStreamL(0);
         setRawStreamR(0);
+        startRemoteRelay();
       };
     } catch (_) {
       setRawStreamL(0);
       setRawStreamR(0);
+      startRemoteRelay();
     }
 
     // Secondary fallback polling to ensure meters are always active even if local WS is disconnected
@@ -158,6 +196,8 @@ export function ClaHardwareConsole({
     return () => {
       unsubscribe();
       clearInterval(pollTimer);
+      if (sseFallbackTimer) clearTimeout(sseFallbackTimer);
+      if (sse) sse.close();
       if (ws) ws.close();
       wsRef.current = null;
     };
@@ -185,6 +225,45 @@ export function ClaHardwareConsole({
             analyser.fftSize = 256;
             analyser.smoothingTimeConstant = 0.5;
             source.connect(analyser);
+
+            // Stream Talkback microphone audio back to StudioBridge via /api/studio/talkback-audio
+            const processor = audioCtx.createScriptProcessor(4096, 1, 1);
+            const silentGain = audioCtx.createGain();
+            silentGain.gain.value = 0;
+            source.connect(processor);
+            processor.connect(silentGain);
+            silentGain.connect(audioCtx.destination);
+
+            let sendingTalkback = false;
+            processor.onaudioprocess = (ev) => {
+              if (sendingTalkback || !audioCtx) return;
+              const input = ev.inputBuffer.getChannelData(0);
+              const gainMult = Math.pow(10, (micGain || 0) / 20);
+              const int16 = new Int16Array(input.length);
+              for (let i = 0; i < input.length; i++) {
+                const s = Math.max(-1, Math.min(1, input[i] * gainMult));
+                int16[i] = s < 0 ? s * 32768 : s * 32767;
+              }
+              const bytes = new Uint8Array(int16.buffer);
+              let bin = "";
+              for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+              const pcm16 = btoa(bin);
+              sendingTalkback = true;
+              fetch("/api/studio/talkback-audio", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                  pcm16,
+                  sr: audioCtx.sampleRate,
+                  senderRole: "client",
+                  senderName: projectName || studioName || "Klijent",
+                }),
+              })
+                .catch(() => {})
+                .finally(() => {
+                  sendingTalkback = false;
+                });
+            };
 
             const dataArray = new Uint8Array(analyser.frequencyBinCount);
             let smoothedMic = 0;
