@@ -52,6 +52,10 @@ class RealtimeAudioMeterEngine {
   private hasPcmSignal = false;
   private lastPcmTime = 0;
 
+  // Real-time Web Audio PCM Playback
+  private playbackEnabled = false;
+  private nextPlayTime = 0;
+
   constructor() {}
 
   private initContext() {
@@ -68,6 +72,7 @@ class RealtimeAudioMeterEngine {
       this.analyserL.smoothingTimeConstant = 0.8;
       this.analyserR.smoothingTimeConstant = 0.8;
 
+      this.gainNode.connect(this.ctx.destination);
       this.updateGain();
     }
     if (this.ctx.state === "suspended") {
@@ -92,6 +97,18 @@ class RealtimeAudioMeterEngine {
 
   public setMono(mono: boolean) {
     this.isMono = mono;
+  }
+
+  public setPlaybackEnabled(enabled: boolean) {
+    this.playbackEnabled = enabled;
+    if (enabled) {
+      this.initContext();
+      this.nextPlayTime = 0;
+    }
+  }
+
+  public isPlaybackEnabled(): boolean {
+    return this.playbackEnabled;
   }
 
   private updateGain() {
@@ -195,6 +212,44 @@ class RealtimeAudioMeterEngine {
 
     this.hasPcmSignal = true;
     this.lastPcmTime = performance.now();
+
+    // Real-time Web Audio PCM Playback through Master/Phones GainNode
+    if (this.playbackEnabled && numFrames >= 1 && !this.isMuted && this.currentVolume > 0) {
+      this.initContext();
+      if (this.ctx && this.gainNode && this.ctx.state === "running") {
+        try {
+          const intFrames = Math.floor(numFrames);
+          const audioBuffer = this.ctx.createBuffer(2, intFrames, 48000);
+          const chL = audioBuffer.getChannelData(0);
+          const chR = audioBuffer.getChannelData(1);
+
+          for (let i = 0; i < intFrames; i++) {
+            const sampleL = pcmData[i * 2] ?? 0;
+            const sampleR = pcmData[i * 2 + 1] ?? sampleL;
+            if (this.isMono) {
+              const m = (sampleL + sampleR) * 0.5;
+              chL[i] = m;
+              chR[i] = m;
+            } else {
+              chL[i] = sampleL;
+              chR[i] = sampleR;
+            }
+          }
+
+          const source = this.ctx.createBufferSource();
+          source.buffer = audioBuffer;
+          source.connect(this.gainNode);
+
+          const now = this.ctx.currentTime;
+          if (this.nextPlayTime < now - 0.15 || this.nextPlayTime === 0) {
+            this.nextPlayTime = now + 0.03;
+          }
+          const startAt = Math.max(now + 0.005, this.nextPlayTime);
+          source.start(startAt);
+          this.nextPlayTime = startAt + audioBuffer.duration;
+        } catch (_) {}
+      }
+    }
 
     this.startMeterLoop();
   }

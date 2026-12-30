@@ -77,6 +77,7 @@ export function ClaHardwareConsole({
   const [rawStreamR, setRawStreamR] = useState<number>(0);
   const [streamMeterL, setStreamMeterL] = useState<number>(0);
   const [streamMeterR, setStreamMeterR] = useState<number>(0);
+  const [audioPlaybackOn, setAudioPlaybackOn] = useState<boolean>(false);
 
   // Audio Context & Mic Stream Ref
   const audioCtxRef = useRef<AudioContext | null>(null);
@@ -242,7 +243,17 @@ export function ClaHardwareConsole({
   const handlePhonesVol = (val: number) => {
     const clamped = Math.max(0, Math.min(100, Math.round(val)));
     setInternalPhonesVol(clamped);
+    if (!audioPlaybackOn && clamped > 0) {
+      realtimeAudioMeter.setPlaybackEnabled(true);
+      setAudioPlaybackOn(true);
+    }
     if (onPhonesVolumeChange) onPhonesVolumeChange(clamped);
+  };
+
+  const toggleAudioPlayback = () => {
+    const next = !audioPlaybackOn;
+    realtimeAudioMeter.setPlaybackEnabled(next);
+    setAudioPlaybackOn(next);
   };
 
   const toggleAutoDuck = () => {
@@ -272,6 +283,10 @@ export function ClaHardwareConsole({
   const toggleMute = () => {
     const next = !isMuted;
     setInternalIsMuted(next);
+    if (!next && !audioPlaybackOn) {
+      realtimeAudioMeter.setPlaybackEnabled(true);
+      setAudioPlaybackOn(true);
+    }
     if (onMuteToggle) onMuteToggle(next);
   };
 
@@ -416,6 +431,22 @@ export function ClaHardwareConsole({
               >
                 LOCK
               </div>
+            </div>
+
+            {/* 4. LIVE PCM AUDIO MONITOR PLAYBACK */}
+            <div className="flex flex-col items-center">
+              <span className="text-[7px] font-mono uppercase text-stone-400 mb-0.5 font-bold">AUDIO</span>
+              <button
+                onClick={toggleAudioPlayback}
+                className={`w-11 h-6 rounded-[3px] border transition-all flex items-center justify-center cursor-pointer shadow-[0_2px_4px_rgba(0,0,0,0.8)] ${
+                  audioPlaybackOn
+                    ? "bg-gradient-to-b from-[#34d399] via-[#10b981] to-[#059669] border-[#6ee7b7] shadow-[0_0_10px_rgba(16,185,129,0.6)] text-stone-950 font-black"
+                    : "bg-gradient-to-b from-[#334155] to-[#1e293b] border-[#475569] text-stone-400"
+                }`}
+                title="Uključi/isključi reprodukciju live zvuka iz StudioBridge-a na zvučnike"
+              >
+                <span className="text-[9px] font-bold">{audioPlaybackOn ? "LIVE" : "OFF"}</span>
+              </button>
             </div>
           </div>
         </div>

@@ -1,4 +1,6 @@
 import { NextResponse } from "next/server";
+import fs from "fs";
+import path from "path";
 
 export interface SessionTake {
   id: number;
@@ -191,7 +193,59 @@ let sessionsList: SessionItem[] = [
 
 let activeSessionId = "taf-coca-cola-2026";
 
+const STATE_FILE = path.join(process.cwd(), "data", "studio-hub-state.json");
+let stateLoaded = false;
+
+function ensureStateLoaded() {
+  if (stateLoaded) return;
+  stateLoaded = true;
+  try {
+    if (fs.existsSync(STATE_FILE)) {
+      const raw = fs.readFileSync(STATE_FILE, "utf-8");
+      const parsed = JSON.parse(raw);
+      if (parsed.bridgeStatus) bridgeStatus = { ...bridgeStatus, ...parsed.bridgeStatus };
+      if (parsed.roleTalkbacks) roleTalkbacks = { ...roleTalkbacks, ...parsed.roleTalkbacks };
+      if (Array.isArray(parsed.sessionsList) && parsed.sessionsList.length > 0) {
+        sessionsList = parsed.sessionsList;
+      }
+      if (typeof parsed.activeSessionId === "string" && parsed.activeSessionId) {
+        activeSessionId = parsed.activeSessionId;
+      }
+    } else {
+      persistState();
+    }
+  } catch (e) {
+    console.warn("[StudioStatus] Failed to load persisted state:", e);
+  }
+}
+
+function persistState() {
+  try {
+    const dir = path.dirname(STATE_FILE);
+    if (!fs.existsSync(dir)) {
+      fs.mkdirSync(dir, { recursive: true });
+    }
+    fs.writeFileSync(
+      STATE_FILE,
+      JSON.stringify(
+        {
+          bridgeStatus,
+          roleTalkbacks,
+          sessionsList,
+          activeSessionId,
+        },
+        null,
+        2
+      ),
+      "utf-8"
+    );
+  } catch (e) {
+    console.warn("[StudioStatus] Failed to persist state:", e);
+  }
+}
+
 export async function GET() {
+  ensureStateLoaded();
   const isStale = Date.now() - bridgeStatus.lastSeen > 30000;
   const isOnline = bridgeStatus.isOnline && !isStale;
   const activeSession = sessionsList.find((s) => s.id === activeSessionId) || sessionsList[0];
@@ -211,6 +265,7 @@ export async function GET() {
 }
 
 export async function POST(req: Request) {
+  ensureStateLoaded();
   try {
     const body = await req.json();
 
@@ -223,6 +278,7 @@ export async function POST(req: Request) {
       } else if (body.role === "studio_director") {
         roleTalkbacks.studio_director = Boolean(body.active);
       }
+      persistState();
       return NextResponse.json({ success: true, roleTalkbacks });
     }
 
@@ -245,12 +301,14 @@ export async function POST(req: Request) {
         ip: req.headers.get("x-forwarded-for") || "127.0.0.1",
         meters: body.meters || bridgeStatus.meters,
       };
+      persistState();
       return NextResponse.json({ success: true, acknowledged: true, bridgeStatus });
     }
 
     // Session switching
     if (body.action === "SWITCH_SESSION" && body.sessionId) {
       activeSessionId = body.sessionId;
+      persistState();
       return NextResponse.json({ success: true, activeSessionId });
     }
 
@@ -263,6 +321,7 @@ export async function POST(req: Request) {
           s.billing.status = "active";
           if (!s.billing.startedAt) s.billing.startedAt = Date.now();
         }
+        persistState();
         return NextResponse.json({ success: true, isDoorOpen: s.isDoorOpen, billing: s.billing });
       }
     }
@@ -281,6 +340,7 @@ export async function POST(req: Request) {
         } else {
           s.recStartTime = null;
         }
+        persistState();
         return NextResponse.json({ success: true, isOnAir: s.isOnAir, recStartTime: s.recStartTime });
       }
     }
@@ -291,6 +351,7 @@ export async function POST(req: Request) {
       if (s) {
         s.focusMode = body.focusMode === "video" ? "video" : "audio";
         s.videoEnabled = s.focusMode === "video";
+        persistState();
         return NextResponse.json({ success: true, focusMode: s.focusMode, videoEnabled: s.videoEnabled });
       }
     }
@@ -301,6 +362,7 @@ export async function POST(req: Request) {
       if (s) {
         s.videoEnabled = typeof body.enabled === "boolean" ? body.enabled : !s.videoEnabled;
         s.focusMode = s.videoEnabled ? "video" : "audio";
+        persistState();
         return NextResponse.json({ success: true, videoEnabled: s.videoEnabled, focusMode: s.focusMode });
       }
     }
@@ -315,6 +377,7 @@ export async function POST(req: Request) {
         } else if (body.status === "stopped" || body.status === "idle") {
           s.billing.startedAt = null;
         }
+        persistState();
         return NextResponse.json({ success: true, billing: s.billing });
       }
     }
@@ -326,6 +389,7 @@ export async function POST(req: Request) {
         const att = s.attendees.find((a) => a.id === body.attendeeId);
         if (att) {
           att.isMuted = typeof body.isMuted === "boolean" ? body.isMuted : !att.isMuted;
+          persistState();
           return NextResponse.json({ success: true, attendee: att });
         }
       }
@@ -345,6 +409,7 @@ export async function POST(req: Request) {
           uploadedBy: body.file.uploadedBy || "Studio",
         };
         s.projectFiles.unshift(newFile);
+        persistState();
         return NextResponse.json({ success: true, file: newFile, projectFiles: s.projectFiles });
       }
     }
@@ -358,6 +423,7 @@ export async function POST(req: Request) {
         if (seg) {
           const t = seg.takes.find((x) => x.id === takeId);
           if (t) t.status = status;
+          persistState();
           return NextResponse.json({ success: true, segment: seg });
         }
       }
@@ -377,6 +443,7 @@ export async function POST(req: Request) {
             status: "none",
           };
           seg.takes.push(newTake);
+          persistState();
           return NextResponse.json({ success: true, take: newTake, segment: seg });
         }
       }
@@ -421,6 +488,7 @@ export async function POST(req: Request) {
       };
       sessionsList.push(newSession);
       activeSessionId = newSession.id;
+      persistState();
       return NextResponse.json({ success: true, session: newSession, activeSessionId: newSession.id });
     }
 
