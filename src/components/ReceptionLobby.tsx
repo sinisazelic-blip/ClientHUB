@@ -384,6 +384,23 @@ export default function ReceptionLobby({
               <Sliders className="w-4 h-4 text-teal-700" />
             </button>
 
+            {/* iCal / Phone Calendar Subscription Link */}
+            <button
+              onClick={() => {
+                if (typeof window !== "undefined") {
+                  const icsUrl = `${window.location.origin}/api/calendar/ics`;
+                  navigator.clipboard.writeText(icsUrl);
+                  setCopiedId("ics");
+                  setTimeout(() => setCopiedId(null), 2500);
+                }
+              }}
+              title="Kopiraj iCal (.ics) pretplatni link za telefon (Apple / Google Calendar)"
+              className="py-2.5 px-3 rounded-xl border border-slate-300 hover:border-teal-500 hover:bg-teal-50 text-slate-700 hover:text-teal-900 font-bold text-xs transition-colors cursor-pointer flex items-center gap-1.5"
+            >
+              {copiedId === "ics" ? <CheckCircle className="w-4 h-4 text-emerald-600" /> : <CalendarDays className="w-4 h-4 text-teal-700" />}
+              <span>{copiedId === "ics" ? "iCal Kopiran!" : "iCal Sync"}</span>
+            </button>
+
             {/* Single Unified "Novi Termin" Button */}
             <button
               onClick={() => {

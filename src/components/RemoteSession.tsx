@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import { ClaHardwareConsole } from "./ClaHardwareConsole";
 import {
   Mic,
@@ -31,12 +31,38 @@ export default function RemoteSession() {
   // Mode switcher: "director" (Studio režija & mikser) vs "client" (Šta klijent vidi kad se uloguje)
   const [activeView, setActiveView] = useState<"director" | "client">("director");
 
-  // Session state
-  const [isRecording, setIsRecording] = useState<boolean>(true);
-  const [selectedTake, setSelectedTake] = useState<number>(2);
+  // Session state (synced with /api/studio/status)
+  const [isRecording, setIsRecording] = useState<boolean>(false);
+  const [selectedTake, setSelectedTake] = useState<number>(1);
   const [directorTalkback, setDirectorTalkback] = useState<boolean>(false);
   const [clientTalkback, setClientTalkback] = useState<boolean>(false);
   const [showSettingsModal, setShowSettingsModal] = useState<boolean>(false);
+  const [liveSessionName, setLiveSessionName] = useState<string>("Aktivna Studio Sesija");
+
+  useEffect(() => {
+    let active = true;
+    const sync = async () => {
+      try {
+        const res = await fetch("/api/studio/status", { cache: "no-store" });
+        const data = await res.json();
+        if (!active || !data?.success) return;
+        if (data.activeSession) {
+          setIsRecording(Boolean(data.activeSession.isOnAir));
+          setLiveSessionName(data.activeSession.projectName || "Aktivna Studio Sesija");
+        }
+        if (data.roleTalkbacks) {
+          setDirectorTalkback(Boolean(data.roleTalkbacks.studio_director));
+          setClientTalkback(Boolean(data.roleTalkbacks.agency_tenant));
+        }
+      } catch (_) {}
+    };
+    sync();
+    const t = setInterval(sync, 3000);
+    return () => {
+      active = false;
+      clearInterval(t);
+    };
+  }, []);
 
   // Audio Mixer Channels (Director Console)
   const [mixerLevels, setMixerLevels] = useState({
@@ -64,8 +90,8 @@ export default function RemoteSession() {
     master: 80,    // Glavna glasnoća za slušalice klijenta
   });
 
-  // Client login simulation state
-  const [clientToken, setClientToken] = useState<string>("TAF-FRUCTA-2026");
+  // Client session state
+  const [clientToken, setClientToken] = useState<string>("STUDIO-SESSION");
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(true);
 
   const handleLevelChange = (channel: keyof typeof mixerLevels, val: number) => {
